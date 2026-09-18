@@ -54,8 +54,17 @@ import androidx.compose.ui.unit.dp
 import ch.zu.chrimametro.ui.expense.MainViewmodel
 import ch.zu.chrimametro.ui.expense.MonthWithdrawModel
 import ch.zu.chrimametro.ui.fromEmojiToColor
+import ch.zu.chrimametro.ui.fromCashFlowEmojiToColor
 import ch.zu.chrimametro.ui.getCashFlowBackground
 import ch.zu.chrimametro.ui.getCashFlowEmoji
+import ch.zu.chrimametro.ui.getCashFlowQualityColor
+import ch.zu.chrimametro.ui.getCashFlowQualityEmoji
+import ch.zu.chrimametro.ui.getCashFlowQualityLabel
+import ch.zu.chrimametro.ui.getCashFlowTierCounts
+import ch.zu.chrimametro.ui.averageCashFlow
+import ch.zu.chrimametro.ui.toFormat
+import ch.zu.chrimametro.ui.getPositiveNegativeColor
+import ch.zu.chrimametro.ui.CASH_FLOW_SOLID_COLOR_PRIMARY
 import ch.zu.chrimametro.ui.years
 import com.github.tehras.charts.piechart.PieChart
 import com.github.tehras.charts.piechart.PieChartData
@@ -125,16 +134,16 @@ fun CashFlowScreen(viewModel: MainViewmodel) {
             }
         } else {
             item {
-                CashFlowStatsOverview(months = visibleMonths, bestMonth = bestMonth, worstMonth = worstMonth)
-            }
-
-            item {
                 CashFlowChartControls(
                     selectedChart = selectedChart,
                     onChartSelected = { selectedChart = it },
                     selectedRange = selectedRange,
                     onRangeSelected = { selectedRange = it }
                 )
+            }
+
+            item {
+                CashFlowStatsOverview(months = visibleMonths, bestMonth = bestMonth, worstMonth = worstMonth)
             }
 
             item {
@@ -234,17 +243,15 @@ private fun CashFlowStatsOverview(
 
     val avgNet = months.map { it.getNet() }.average()
     val avgExpense = months.map { it.getTotal() + it.fixedCosts }.average()
-    val avgSaving = months.map { it.getPercentageCashFlow() }.average()
+    val avgSaving = months.averageCashFlow()
     val totalSaved = months.sumOf { it.getNet().toDouble() }
-    val greenCount = months.count { it.getPercentageCashFlow() > 30f }
-    val yellowCount = months.count { it.getPercentageCashFlow() in 20f..30f }
-    val redCount = months.count { it.getPercentageCashFlow() < 20f }
+    val tierCounts = months.getCashFlowTierCounts()
 
     // Trend: last 6 vs previous 6
     val recent6 = months.take(6)
     val prev6 = months.drop(6).take(6)
     val trendDelta = if (prev6.isNotEmpty()) {
-        recent6.map { it.getPercentageCashFlow() }.average() - prev6.map { it.getPercentageCashFlow() }.average()
+        recent6.averageCashFlow() - prev6.averageCashFlow()
     } else null
 
     Card(
@@ -271,7 +278,7 @@ private fun CashFlowStatsOverview(
                 )
                 if (trendDelta != null) {
                     val arrow = if (trendDelta >= 0) "📈" else "📉"
-                    val trendColor = if (trendDelta >= 0) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
+                    val trendColor = getPositiveNegativeColor(trendDelta.toDouble())
                     Text(
                         text = "Trend 6M $arrow ${kotlin.math.abs(trendDelta).toFormat()}%",
                         style = MaterialTheme.typography.labelLarge,
@@ -291,7 +298,7 @@ private fun CashFlowStatsOverview(
                     emoji = "💰",
                     label = "Netto medio",
                     value = "${avgNet.toFormat()} ₣",
-                    valueColor = if (avgNet >= 0) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
+                    valueColor = getPositiveNegativeColor(avgNet)
                 )
                 StatKpi(
                     modifier = Modifier.weight(1f),
@@ -305,11 +312,7 @@ private fun CashFlowStatsOverview(
                     emoji = "🎯",
                     label = "Saving %",
                     value = "${avgSaving.toFormat()}%",
-                    valueColor = when {
-                        avgSaving > 30 -> Color(0xFF4CAF50)
-                        avgSaving > 20 -> Color(0xFFFF9800)
-                        else -> MaterialTheme.colorScheme.error
-                    }
+                    valueColor = getCashFlowQualityColor(avgSaving)
                 )
             }
 
@@ -323,7 +326,7 @@ private fun CashFlowStatsOverview(
                     emoji = "🏦",
                     label = "Totale risparmiato",
                     value = "${totalSaved.toFormat()} ₣",
-                    valueColor = if (totalSaved >= 0) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
+                    valueColor = getPositiveNegativeColor(totalSaved)
                 )
                 Card(
                     modifier = Modifier.weight(1f),
@@ -335,9 +338,34 @@ private fun CashFlowStatsOverview(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("🟢 $greenCount", style = MaterialTheme.typography.labelLarge)
-                        Text("🟡 $yellowCount", style = MaterialTheme.typography.labelLarge)
-                        Text("🔴 $redCount", style = MaterialTheme.typography.labelLarge)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🔴", style = MaterialTheme.typography.headlineSmall)
+                            Text("${tierCounts.deficit}", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🟡", style = MaterialTheme.typography.headlineSmall)
+                            Text("${tierCounts.growing}", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🟢", style = MaterialTheme.typography.headlineSmall)
+                            Text("${tierCounts.solid}", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🔵", style = MaterialTheme.typography.headlineSmall)
+                            Text("${tierCounts.excellent}", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -353,7 +381,7 @@ private fun CashFlowStatsOverview(
                         emoji = "🏆",
                         label = bestMonth.name,
                         value = "+${bestMonth.getNet().toFormat()} ₣",
-                        bgColor = Color(0xFF4CAF50).copy(alpha = 0.1f)
+                        bgColor = CASH_FLOW_SOLID_COLOR_PRIMARY.copy(alpha = 0.1f)
                     )
                     StatHighlight(
                         modifier = Modifier.weight(1f),
@@ -512,11 +540,11 @@ private fun CashFlowMainChart(
                     )
                 }
                 CashFlowChartKind.Pie -> {
-                    val emojiCounts = months.take(12)
-                        .groupingBy { getCashFlowEmoji(it.getPercentageCashFlow()) }
+                    val emojiCounts = months
+                        .groupingBy { getCashFlowQualityEmoji(it.getPercentageCashFlow()) }
                         .eachCount()
                     val slices = emojiCounts.map { (emoji, count) ->
-                        PieChartData.Slice(value = count.toFloat(), color = fromEmojiToColor(emoji))
+                        PieChartData.Slice(value = count.toFloat(), color = fromCashFlowEmojiToColor(emoji))
                     }
                     Box(
                         modifier = Modifier
@@ -543,9 +571,10 @@ private fun CashFlowMainChart(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                QualityLegendChip(emoji = "🟢", text = ">30%")
-                QualityLegendChip(emoji = "🟡", text = "20-30%")
-                QualityLegendChip(emoji = "🔴", text = "<20%")
+                QualityLegendChip(emoji = "🔵", text = ">30%")
+                QualityLegendChip(emoji = "🟢", text = "15-30%")
+                QualityLegendChip(emoji = "🟡", text = "0-15%")
+                QualityLegendChip(emoji = "🔴", text = "<0%")
             }
         }
     }
@@ -793,11 +822,6 @@ fun MonthCashFlowRow(month: MonthWithdrawModel) {
     }
 }
 
-@SuppressLint("DefaultLocale")
-fun Float.toFormat() = String.format("%.2f", args = arrayOf(this))
-fun Double.toFormat() = this.toFloat().toFormat()
-fun Double.toSignedFormat() = String.format("%+.2f", this)
-
 private fun shouldShowChartLabel(index: Int, total: Int): Boolean {
     val step = when {
         total <= 6 -> 1
@@ -806,24 +830,6 @@ private fun shouldShowChartLabel(index: Int, total: Int): Boolean {
         else -> 6
     }
     return index == 0 || index == total - 1 || index % step == 0
-}
-
-private fun getCashFlowQualityEmoji(percent: Float): String = when {
-    percent > 30f -> "🟢"
-    percent >= 20f -> "🟡"
-    else -> "🔴"
-}
-
-private fun getCashFlowQualityLabel(percent: Float): String = when {
-    percent > 30f -> "Ottimo"
-    percent >= 20f -> "Buono"
-    else -> "Debole"
-}
-
-private fun getCashFlowQualityColor(percent: Float): Color = when {
-    percent > 30f -> Color(0xFF4CAF50)
-    percent >= 20f -> Color(0xFFFFC107)
-    else -> Color(0xFFE53935)
 }
 
 @Composable

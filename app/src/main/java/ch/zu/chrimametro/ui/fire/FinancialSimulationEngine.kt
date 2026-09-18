@@ -235,13 +235,11 @@ class FinancialSimulationEngine {
                 val remainingYears = (inputs.lifeExpectancy - age).coerceAtLeast(1)
                 (startPortfolio / remainingYears - pensionIncome).coerceAtLeast(0.0)
             }
-            WithdrawalStrategy.GUYTON_KLINGER -> {
-                // Simplified guardrail: 4% target with a soft cap based on prior spending.
-                val previous = projectionsSoFar.lastOrNull()?.spending ?: netSpending
-                val target = startPortfolio * 0.04
-                val ceiling = previous * 1.10
-                val floor = previous * 0.90
-                (target.coerceIn(floor, ceiling) - pensionIncome).coerceAtLeast(0.0)
+            WithdrawalStrategy.PROGRESSIVE_PERCENTAGE -> {
+                // Progressive: 2% base + 0.05% per year of age above 50
+                // Age 50: 2%, Age 60: 2.5%, Age 70: 3%, Age 80: 3.5%, Age 90: 4%
+                val withdrawalRate = (0.02 + (age - 50) * 0.0005).coerceIn(0.02, 0.05)
+                (startPortfolio * withdrawalRate - pensionIncome).coerceAtLeast(0.0)
             }
         }
     }
@@ -765,13 +763,19 @@ class FinancialSimulationEngine {
 
         return when (inputs.withdrawalStrategy) {
            WithdrawalStrategy.FIXED_INFLATION_ADJUSTED -> totalRequiredPV
-           WithdrawalStrategy.FOUR_PERCENT_RULE,
-           WithdrawalStrategy.GUYTON_KLINGER -> {
-               // 4% Rule / Guyton-Klinger: portfolio needs to be 25x current-year net spending
+           WithdrawalStrategy.FOUR_PERCENT_RULE -> {
+               // 4% Rule: portfolio needs to be 25x current-year net spending
                val currentYearNetSpending = (retirementSpendingAtAge - pensionIncomeAtAge(inputs, age)).coerceAtLeast(0.0)
                currentYearNetSpending / 0.04
            }
            WithdrawalStrategy.VPW -> totalRequiredPV
+           WithdrawalStrategy.PROGRESSIVE_PERCENTAGE -> {
+               // Progressive: use average withdrawal rate for remaining lifespan
+               val remainingYears = (inputs.lifeExpectancy - age).coerceAtLeast(1)
+               val avgWithdrawalRate = (0.02 + ((age + remainingYears/2) - 50) * 0.0005).coerceIn(0.02, 0.05)
+               val currentYearNetSpending = (retirementSpendingAtAge - pensionIncomeAtAge(inputs, age)).coerceAtLeast(0.0)
+               currentYearNetSpending / avgWithdrawalRate
+           }
         }
     }
 

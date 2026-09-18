@@ -54,6 +54,10 @@ import ch.zu.chrimametro.R
 import ch.zu.chrimametro.ui.getCashFlowEmoji
 import ch.zu.chrimametro.ui.getWeatherColor
 import ch.zu.chrimametro.ui.getWeatherGradient
+import ch.zu.chrimametro.ui.getCashFlowGradient
+import ch.zu.chrimametro.ui.getCashFlowQualityColor
+import ch.zu.chrimametro.ui.toCurrency
+import ch.zu.chrimametro.ui.toCurrencyNoDecimals
 import ch.zu.chrimametro.ui.theme.OnBrand
 import java.util.Locale
 
@@ -78,11 +82,12 @@ fun MonthlyCard(
    val canSaveExpense = parsedExpense != null && parsedExpense > 0f
    val canSaveNote = noteText.value.trim().isNotEmpty()
    val net = model.getNet()
-   val netColor = if (net >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
    val percent = model.getPercentageCashFlow()
+   val netColor = getCashFlowQualityColor(percent)
    val weatherEmoji = getCashFlowEmoji(percent)
    val weatherColor = getWeatherColor(percent)
    val (heroGradientStart, heroGradientEnd) = getWeatherGradient(percent)
+   val (cashFlowGradientStart, cashFlowGradientEnd) = getCashFlowGradient(percent)
    // For dark hero gradients (storm/rain) keep text white; for light ones (sun) use dark text.
    val heroTextColor = if (percent >= 25) Color(0xFF1A1A2E) else OnBrand
 
@@ -108,7 +113,11 @@ fun MonthlyCard(
                        brush = Brush.linearGradient(colors = listOf(heroGradientStart, heroGradientEnd))
                    )
            } else {
-               Modifier.fillMaxWidth()
+               Modifier
+                   .fillMaxWidth()
+                   .background(
+                       brush = Brush.linearGradient(colors = listOf(cashFlowGradientStart.copy(alpha = 0.4f), cashFlowGradientEnd.copy(alpha = 0.4f)))
+                   )
            }
            Column(modifier = headerModifier) {
                if (hero) {
@@ -445,11 +454,3 @@ fun MonthlyCard(
        )
    }
 }
-
-private fun Float.toCurrency(): String = String.format(Locale.getDefault(), "%.2f", this)
-
-private fun Double.toCurrency(): String = String.format(Locale.getDefault(), "%.2f", this)
-
-private fun Double.toCurrencyNoDecimals(): String = String.format(Locale.getDefault(), "%.0f", this)
-
-private fun Float.toCurrencyNoDecimals(): String = this.toDouble().toCurrencyNoDecimals()

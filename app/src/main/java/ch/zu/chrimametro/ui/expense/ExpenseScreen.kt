@@ -22,7 +22,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import ch.zu.chrimametro.Utils.getCurrentMonth
 import ch.zu.chrimametro.ui.theme.ChrimametroTheme
 import kotlinx.coroutines.flow.collect
 
@@ -31,9 +30,8 @@ fun ExpensesScreen(viewModel: MainViewmodel) {
     val myState by viewModel.myStateFlow.collectAsState(emptyList())
     val latestState by rememberUpdatedState(myState)
     val listState = rememberLazyListState()
-    val currentMonthName = getCurrentMonth()
-    val currentMonth = myState.firstOrNull { it.name == currentMonthName }
-    val otherMonths = myState.filterNot { it.name == currentMonthName }
+    val highlightedMonth = myState.firstOrNull()
+    val otherMonths = myState.drop(1)
 
     LaunchedEffect(viewModel) {
         viewModel.scrollToMonth.collect { monthName ->
@@ -55,7 +53,7 @@ fun ExpensesScreen(viewModel: MainViewmodel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 92.dp)
         ) {
-            currentMonth?.let { month ->
+            highlightedMonth?.let { month ->
                 item(key = month.name) {
                     MonthlyCard(
                         model = month,

@@ -31,7 +31,7 @@ enum class WithdrawalStrategy(val displayName: String) {
     FIXED_INFLATION_ADJUSTED("Fixed spending (inflation-adjusted)"),
     FOUR_PERCENT_RULE("4% Rule"),
     VPW("Variable Percentage Withdrawal (VPW)"),
-    GUYTON_KLINGER("Guyton-Klinger guardrails")
+    PROGRESSIVE_PERCENTAGE("Progressive Percentage (increases with age)")
 }
 
 enum class SimulationMode(val displayName: String) {

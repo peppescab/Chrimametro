@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ch.zu.chrimametro.R
+import ch.zu.chrimametro.ui.toCurrency
 import kotlinx.coroutines.delay
 import java.util.Locale
 import java.util.Calendar
@@ -381,5 +382,3 @@ fun EarningsScreen(
         )
     }
 }
-
-private fun Float.toCurrency(): String = String.format(Locale.getDefault(), "%.2f", this)
