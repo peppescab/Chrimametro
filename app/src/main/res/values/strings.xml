@@ -46,8 +46,16 @@
     <string name="edit_month_finance_title">Modifica valori mese - %1$s</string>
     <string name="month_house_input_label">Casa del mese (CHF)</string>
     <string name="month_insurance_input_label">Assicurazione del mese (CHF)</string>
+    <string name="monthly_extra_income_value">Extra: %1$s CHF</string>
+    <string name="month_extra_income_input_label">Entrate extra del mese (CHF)</string>
+    <string name="extra_income_value">🎁 %1$s ₣</string>
 
     <string name="action_save">Salva</string>
     <string name="action_cancel">Annulla</string>
     <string name="action_delete">Elimina</string>
+    <string name="action_retry">Riprova</string>
+
+    <string name="data_loading_message">Sincronizzazione dei dati con Firebase…</string>
+    <string name="data_load_error_title">Impossibile caricare i dati</string>
+    <string name="data_load_error_message">Firebase non è raggiungibile. Controlla la connessione e riprova: nessun dato è stato modificato.</string>
 </resources>

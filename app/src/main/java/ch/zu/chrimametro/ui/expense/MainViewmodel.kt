@@ -21,11 +21,15 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
+enum class DataLoadState { Loading, Ready, Error }
+
 @HiltViewModel
 class MainViewmodel @Inject constructor(
     private val sharedPreferenceManager: SharedPreferenceManager
 ) : ViewModel() {
 
+    private val _loadState = MutableStateFlow(DataLoadState.Loading)
+    val loadState: StateFlow<DataLoadState> = _loadState.asStateFlow()
     private val _myStateFlow = MutableStateFlow(emptyList<MonthWithdrawModel>())
     val myStateFlow: StateFlow<List<MonthWithdrawModel>> = _myStateFlow.asStateFlow()
     private val _scrollToMonth = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -35,12 +39,32 @@ class MainViewmodel @Inject constructor(
     }
 
     init {
-        addNewMonthIfPossible()
+        initialize()
+    }
+
+    fun retry() {
+        if (_loadState.value == DataLoadState.Error) initialize()
+    }
+
+    private fun initialize() {
+        _loadState.value = DataLoadState.Loading
+        viewModelScope.launch {
+            if (sharedPreferenceManager.ensureRemoteLoaded()) {
+                addNewMonthIfPossible()
+                _loadState.value = DataLoadState.Ready
+            } else {
+                _loadState.value = DataLoadState.Error
+            }
+        }
     }
 
     fun load() {
-        viewModelScope.launch {
-            _myStateFlow.value = sharedPreferenceManager.loadMonthWithdrawList()
+        when (_loadState.value) {
+            DataLoadState.Ready -> viewModelScope.launch {
+                _myStateFlow.value = sharedPreferenceManager.loadMonthWithdrawList()
+            }
+            DataLoadState.Error -> initialize()
+            DataLoadState.Loading -> Unit
         }
     }
 
@@ -65,29 +89,27 @@ class MainViewmodel @Inject constructor(
         }
     }
 
-    private fun addNewMonthIfPossible() {
-        viewModelScope.launch {
-            val listMonths = sharedPreferenceManager.loadMonthWithdrawList()
-            val currentMonthName = getCurrentMonth()
-            val currentDate = parseMonth(currentMonthName)
+    private suspend fun addNewMonthIfPossible() {
+        val listMonths = sharedPreferenceManager.loadMonthWithdrawList()
+        val currentMonthName = getCurrentMonth()
+        val currentDate = parseMonth(currentMonthName)
 
-            // Remove future empty months (cleanup from previous bug)
-            if (currentDate != null) {
-                val futureJunk = listMonths.filter { month ->
-                    val d = parseMonth(month.name)
-                    d != null && d.after(currentDate) && month.expenses.isEmpty() && month.listNote.isEmpty()
-                }
-                futureJunk.forEach { sharedPreferenceManager.removeMonth(it) }
+        // Remove future empty months (cleanup from previous bug)
+        if (currentDate != null) {
+            val futureJunk = listMonths.filter { month ->
+                val d = parseMonth(month.name)
+                d != null && d.after(currentDate) && month.expenses.isEmpty() && month.listNote.isEmpty()
             }
-
-            // Simply add current month if missing
-            val refreshed = sharedPreferenceManager.loadMonthWithdrawList()
-            if (refreshed.none { it.name == currentMonthName }) {
-                sharedPreferenceManager.saveMonthWithdrawList(currentMonthName)
-            }
-
-            load()
+            futureJunk.forEach { sharedPreferenceManager.removeMonth(it) }
         }
+
+        // Simply add current month if missing
+        val refreshed = sharedPreferenceManager.loadMonthWithdrawList()
+        if (refreshed.none { it.name == currentMonthName }) {
+            sharedPreferenceManager.saveMonthWithdrawList(currentMonthName)
+        }
+
+        _myStateFlow.value = sharedPreferenceManager.loadMonthWithdrawList()
     }
 
     private fun parseMonth(value: String): Date? {

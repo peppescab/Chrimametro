@@ -5,6 +5,8 @@
 package ch.zu.chrimametro
 
 import android.content.Context
+import android.util.Log
+import androidx.core.content.edit
 import ch.zu.chrimametro.ui.budget.BudgetModel
 import ch.zu.chrimametro.ui.budget.BudgetSpecificItem
 import ch.zu.chrimametro.ui.earning.EarningModelUiState
@@ -20,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,23 +51,51 @@ class SharedPreferenceManager @Inject constructor(
     private var writeJob: Job? = null
     private val writeDelayMs = 2000L
 
-    private suspend fun ensureCacheLoaded() {
-        if (!cacheLoaded) {
-            try {
-                val snapshot = appStateDoc.get().await()
-                snapshot.data?.forEach { (key, value) ->
-                    if (value is String) cache[key] = value
-                }
-            } catch (_: Exception) { }
-            cacheLoaded = true
-        }
+    private val loadMutex = Mutex()
+
+    /**
+     * Loads the app state from Firestore (server, or Firestore's offline cache).
+     * Returns false when no data is available: in that case nothing must be written,
+     * otherwise defaults or stale local data would overwrite the real remote data.
+     */
+    suspend fun ensureRemoteLoaded(): Boolean = loadMutex.withLock {
+        if (cacheLoaded) return@withLock true
+        val remoteState = fetchRemoteState() ?: return@withLock false
+        cache.putAll(remoteState)
+        cacheLoaded = true
+        migrateLegacyPreferences()
+        true
     }
 
-    /** Force refresh from Firestore (e.g. on app resume) */
-    suspend fun refreshCache() {
-        cacheLoaded = false
+    /** Force refresh from Firestore (e.g. on app resume). Keeps the current data if the fetch fails. */
+    suspend fun refreshCache(): Boolean = loadMutex.withLock {
+        val remoteState = fetchRemoteState() ?: return@withLock false
         cache.clear()
-        ensureCacheLoaded()
+        cache.putAll(remoteState)
+        synchronized(pendingWrites) { cache.putAll(pendingWrites) }
+        cacheLoaded = true
+        true
+    }
+
+    private suspend fun fetchRemoteState(): Map<String, String>? = try {
+        val snapshot = appStateDoc.get().await()
+        snapshot.data.orEmpty().mapNotNull { (key, value) -> (value as? String)?.let { key to it } }.toMap()
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to load app state from Firestore", e)
+        null
+    }
+
+    /**
+     * MyPrefs is the pre-Firestore storage. It is only used to seed a Firestore document that has
+     * never stored months; once Firestore has the data the stale local copy is deleted.
+     */
+    private fun migrateLegacyPreferences() {
+        val legacyMonths = legacyPreferences.getString(MONTH_LIST, null) ?: return
+        if (cache[MONTH_LIST] == null) {
+            storeStateJson(MONTH_LIST, legacyMonths)
+        } else {
+            legacyPreferences.edit { clear() }
+        }
     }
 
     suspend fun removeMonthWithdrawList(monthName: String, amountToRemove: Float? = null, noteToRemove: String? = null) {
@@ -102,7 +134,8 @@ class SharedPreferenceManager @Inject constructor(
         monthName: String,
         salary: Float,
         houseCost: Float,
-        insuranceCost: Float
+        insuranceCost: Float,
+        extraIncome: Float
     ) {
         val loadedList = loadMonthWithdrawList()
         val index = loadedList.indexOfFirst { it.name == monthName }
@@ -112,7 +145,8 @@ class SharedPreferenceManager @Inject constructor(
                 salary = salary,
                 fixedCosts = houseCost + insuranceCost,
                 houseCost = houseCost,
-                insuranceCost = insuranceCost
+                insuranceCost = insuranceCost,
+                extraIncome = extraIncome
             )
             storeToMonthList(loadedList)
         }
@@ -231,21 +265,10 @@ class SharedPreferenceManager @Inject constructor(
     }
 
     suspend fun loadMonthWithdrawList(): MutableList<MonthWithdrawModel> {
-        val remoteJson = getStateJson(MONTH_LIST)
-        val localJson = legacyPreferences.getString(MONTH_LIST, null)
+        val resolvedList = getStateJson(MONTH_LIST)?.let { parseMonthWithdrawList(it) }
+            ?: stubList.toMutableList()
 
-        val remoteList = remoteJson?.let { parseMonthWithdrawList(it) }
-        val localList = localJson?.let { parseMonthWithdrawList(it) }
-
-        val resolvedList = when {
-            localList != null && remoteList == null -> localList
-            localList != null && remoteList != null && shouldPreferLocalMonths(localList, remoteList) -> localList
-            remoteList != null -> remoteList
-            localList != null -> localList
-            else -> stubList.toMutableList()
-        }
-
-        val normalizedList = resolvedList.map { month ->
+        return resolvedList.map { month ->
             val normalizedHouse = if (month.houseCost == 0f && month.insuranceCost == 0f && month.fixedCosts > 0f) {
                 month.fixedCosts
             } else {
@@ -262,13 +285,6 @@ class SharedPreferenceManager @Inject constructor(
                 fixedCosts = normalizedHouse + normalizedInsurance
             )
         }.toMutableList()
-
-        val resolvedJson = gson.toJson(normalizedList)
-        if (remoteJson != resolvedJson) {
-            storeStateJson(MONTH_LIST, resolvedJson)
-        }
-
-        return normalizedList
     }
 
     suspend fun loadBudgetItemList(monthName: String): List<BudgetModel> {
@@ -326,11 +342,12 @@ class SharedPreferenceManager @Inject constructor(
     }
 
     private suspend fun getStateJson(key: String): String? {
-        ensureCacheLoaded()
+        if (!ensureRemoteLoaded()) throw RemoteStateUnavailableException()
         return cache[key]
     }
 
-    private suspend fun storeStateJson(key: String, json: String) {
+    private fun storeStateJson(key: String, json: String) {
+        check(cacheLoaded) { "Refusing to write '$key' before the Firestore state is loaded" }
         cache[key] = json
         synchronized(pendingWrites) {
             pendingWrites[key] = json
@@ -355,7 +372,9 @@ class SharedPreferenceManager @Inject constructor(
         }
         try {
             appStateDoc.set(toWrite, SetOptions.merge()).await()
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to save app state to Firestore", e)
+        }
     }
 
     /** Call on app pause/destroy to ensure pending data is saved */
@@ -368,32 +387,18 @@ class SharedPreferenceManager @Inject constructor(
         return gson.fromJson<MutableList<MonthWithdrawModel>>(json, type)
     }
 
-    private fun shouldPreferLocalMonths(
-        localList: List<MonthWithdrawModel>,
-        remoteList: List<MonthWithdrawModel>
-    ): Boolean {
-        val localMonthSet = localList.map { it.name }.toSet()
-        val remoteMonthSet = remoteList.map { it.name }.toSet()
-
-        if ((localMonthSet - remoteMonthSet).isNotEmpty()) {
-            return true
-        }
-
-        if (localList.size > remoteList.size) {
-            return true
-        }
-
-        val localScore = localList.sumOf { it.expenses.size + it.listNote.size } + localList.size
-        val remoteScore = remoteList.sumOf { it.expenses.size + it.listNote.size } + remoteList.size
-        return localScore > remoteScore
-    }
-
     private val stubMonthBudgetList = mutableListOf(
         MonthBudget(stubBudgetModelLists, "Jul 2024", 0, 0)
     )
 
     private val stubUiEarningState = EarningModelUiState()
+
+    private companion object {
+        const val TAG = "SharedPreferenceManager"
+    }
 }
+
+class RemoteStateUnavailableException : IllegalStateException("App state could not be loaded from Firestore")
 
 val stubList = mutableListOf(
     MonthWithdrawModel("Nov 2025", mutableListOf(999f, 847f, 999f), mutableListOf("400 marocco"), 7408f, 2650f),
